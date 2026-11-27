@@ -563,9 +563,11 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:26px 0 8px}
       <button class="btn blue" type="button" id="btnPdf">Create PDF</button>
       <button class="btn" type="button" id="btnLoadFile">Load from file</button>
       <button class="btn" type="button" id="btnSaveFile">Save to file</button>
+      <button class="btn" type="button" id="btnImportTf">Import Tonefinder</button>
       <button class="btn danger" type="button" id="btnClearSlot">Clear selected</button>
       <button class="btn danger" type="button" id="btnClearAll">Clear All</button>
       <input type="file" id="fileInput" accept=".pickup-lab,.custom-winds,.pickup-health,.json,application/json" hidden>
+      <input type="file" id="tfInput" accept=".txt,.csv,text/plain" hidden>
     </div>
     <div class="graph" style="margin-top:0"><h3>Bode comparison <button class="qbtn" type="button" data-tip="g_compare" aria-label="Explain Bode comparison graph">?</button></h3><div class="canvas-box cmp"><canvas id="cvCompare" aria-label="Bode comparison of stored projects" role="img"></canvas></div></div>
   </div>
@@ -635,6 +637,7 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:26px 0 8px}
             <div class="field"><label for="pkDcr">DCR (kΩ)</label><input type="text" id="pkDcr" data-bind="pickup.dcr" inputmode="decimal" autocomplete="off" placeholder="e.g. 6.4"></div>
             <div class="field"><label for="pkInd">Inductance (H)</label><input type="text" id="pkInd" data-bind="pickup.inductance" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.6"></div>
             <div class="field"><label for="pkCap">Capacitance (pF)</label><input type="text" id="pkCap" data-bind="pickup.capacitance" inputmode="decimal" autocomplete="off" placeholder="e.g. 120"></div>
+            <div class="field"><label for="pkGauss">Gauss (G)</label><input type="text" id="pkGauss" data-bind="pickup.gauss" inputmode="decimal" autocomplete="off" placeholder="e.g. 1000"></div>
           </div>
         </div>
       </div>
@@ -767,7 +770,7 @@ const DEFAULT_PICKUP = () => ({
   guitarType: 'Telecaster', guitar: false, bass: false, singleCoil: false, humbucker: false, clockwise: false, counterclockwise: false,
   wireType: 'Plain Enamel', gauge: 'AWG42', winds: '0', polarity: 'South', phase: 'Negative',
   poleInsulator: 'Kapton Tape', protection: 'Tissue', magnetType: 'Alnico 5',
-  leads: 'Waxed Pushback', startWire: 'Black', endWire: 'Orange', inductance: '', dcr: '', capacitance: '', tonalCharacteristics: ''
+  leads: 'Waxed Pushback', startWire: 'Black', endWire: 'Orange', inductance: '', dcr: '', capacitance: '', gauss: '', tonalCharacteristics: ''
 });
 const DEFAULT_TONEWINDER = () => ({
   profile: 'None', turns: '0', start: 'Left', direction: 'CCW', wireGauge: '71', atcTension: '18-20', windingSpeed: '650',
@@ -902,7 +905,7 @@ const TIPS = {
   highBandDb: { t: 'High band', calc: 'Integrated spectral power of the selected band above 2 kHz, in dB re full-scale RMS.', means: 'Treble and presence energy, dominated by the resonance peak in most pickups.', caveat: 'Strongly influenced by capacitive loading of the input and cable.' },
   // Bode (4)
   bode_fit: { t: 'Fitted resonance', calc: 'Vertex of a quadratic fitted in log-frequency through the strongest local 7 (or 5) stepped-sine points after trend validation and spike removal.', means: 'The pickup\'s loaded resonant frequency: higher values sound brighter and more open, lower values darker and thicker.', caveat: 'Resonance depends on the input impedance and capacitance of your interface and cable; compare pickups on the same input.' },
-  bode_unc: { t: 'Fit uncertainty', calc: 'Conservative ± estimate combining half of the closest bin spacing with the leave-one-out variation of the quadratic fit.', means: 'How precisely the resonance is located by this sweep; small values mean a well-defined peak.', caveat: 'It does not include systematic errors from cable or input loading.' },
+  bode_q: { t: 'Q factor', calc: 'Loaded Q = f₀ / (f₂ − f₁), where f₁ and f₂ are the frequencies at which the Bode curve falls 3 dB below its peak (log-frequency interpolation). If only one side crosses −3 dB inside the sweep, Q = f₀ / (2·|f₀ − f₁,₂|). Tonefinder imports use the exported Q_natural_loaded.', means: 'How sharp the resonance is: a high Q gives a pronounced, peaky resonance (more sparkle and bite); a low Q a broad, damped one (smoother, softer top end).', caveat: 'Input loading (cable, pots, interface) lowers Q. A one-sided estimate is less reliable: widen the sweep so both −3 dB points are measured.' },
   bode_peak: { get t() { const r = state && state.project && (state.project.bode || [])[0]; return 'Peak above ' + (r ? fmtHz(r.frequency) : 'start'); }, calc: 'The fitted peak level minus the level of the curve at its lowest measured frequency (the start of the sweep), in dB.', means: 'How pronounced the resonance is; high values mean a sharp, high-Q peak, low values a damped or heavily loaded one.', caveat: 'Driver coil inductance and exciter amplifier response shape the curve too.' },
   bode_points: { t: 'Measured points', calc: 'Number of stepped-sine grid points measured, with the count of re-measured outlier readings and of points replaced by the spike filter.', means: 'A data-quality indicator: few rejected readings and few despiked points mean a clean, well-coupled measurement.', caveat: 'Many rejections point to hum, noise or an unstable fixture; the first point must reach −40 dBFS RMS or the sweep stops.' },
   // Phase (3)
@@ -915,16 +918,16 @@ const TIPS = {
   g_spectrum: { t: 'Measured frequency spectrum', calc: 'Average of several 8192-point Hann FFT power frames across the capture, downsampled on a log grid and normalised to the strongest point (0 dB).', means: 'Shows the pickup response under broadband drive; the peak corresponds to resonance.', caveat: 'The noise excitation is filtered by the driver coil and amplifier; compare spectra taken on the same setup.' },
   g_waterfall: { t: 'Spectral waterfall', calc: 'Evenly spaced 4096-point frames, each compacted to 96 log-spaced cells and coloured relative to the strongest cell (0 dB). For contrast the colour scale starts at the quietest 5% of cells (never below −90 dB). Frequency runs left to right, capture time from top to bottom.', means: 'A stable pattern confirms a steady measurement; vertical changes reveal drift, handling noise or dropouts.', caveat: 'Random noise makes individual cells flicker; look at the overall pattern.' },
   g_compare: { t: 'Bode comparison', calc: 'Stored Bode responses of the projects whose Show box is ticked, each referenced to its own level at its start frequency (0 dB). The currently selected project is drawn in red and slightly thicker.', means: 'Compare resonance position and height between pickups measured on the same setup.', caveat: 'Only meaningful when all projects were measured with the same fixture, input and cable.' },
-  g_character: { t: 'Character', calc: 'One linear descriptor from the Tone Footprint: Brightness, Clarity and Attack move it toward fast/open, Body toward round/dense. Bands: Velvet, Warm, Balanced, Vivid and Bright.', means: 'A quick overall placement for comparing pickups in this lab.', caveat: 'A comparative normalized descriptor, not a calibrated physical unit.' },
-  g_footprint: { t: 'Tone Footprint', calc: 'Four 0–100 comparative scores — Brightness, Clarity, Attack and Body — from a pickup model weighted by fitted resonance, inductance, DCR and winding count.', means: 'A larger blue treble side suggests a brighter, faster pickup; larger orange Body a thicker one.', caveat: 'Every score is a comparative normalized descriptor rather than a calibrated physical unit.' },
-  fp_brightness: { t: 'Brightness', calc: 'Weighted mainly by fitted resonance (highest weight), then inductance, DCR and winding count, with a small instrument and construction adjustment; scaled by 0.94.', means: 'A higher resonance and lower inductance raise it; more windings, higher DCR and higher inductance lower it.', caveat: 'Comparative normalized descriptor, not a calibrated unit; loading of the input lowers the measured resonance.' },
-  fp_clarity: { t: 'Clarity', calc: 'Derived from the same pickup model with emphasis on resonance placement and low inductance; scaled by 0.94.', means: 'Higher resonance and lower inductance raise clarity; peaks above 6 kHz keep clarity but may read as thin or harsh.', caveat: 'Comparative normalized descriptor, not a calibrated unit.' },
-  fp_attack: { t: 'Attack', calc: 'Derived from the pickup model with extra weight on low inductance and high resonance; scaled by 0.94.', means: 'Low inductance and a higher resonance raise attack (faster transient); heavy windings and high inductance lower it.', caveat: 'Comparative normalized descriptor, not a calibrated unit.' },
-  fp_body: { t: 'Body', calc: 'The inverse side of the pickup model: more windings, higher inductance, higher DCR and a lower resonance raise it; scaled by 1.05.', means: 'Higher values describe a thicker, rounder, darker pickup.', caveat: 'Comparative normalized descriptor, not a calibrated unit.' },
+  g_character: { t: 'Character', calc: 'One linear descriptor from the Tone Footprint: Brightness, Clarity and Attack move it toward fast/open, Body toward round/dense. Bands: Velvet, Warm, Balanced, Vivid and Bright.', means: 'A quick overall placement for comparing pickups in this lab.', formula: 'Character = 1.2162 × (mean(Brightness, Clarity, Attack) − Body) + 23.38, capped 0–100.  Bands of 20: Velvet 0–20, Warm 20–40, Balanced 40–60, Vivid 60–80, Bright 80–100.' },
+  g_footprint: { t: 'Tone Footprint', calc: 'Four 0–100 comparative scores — Brightness, Clarity, Attack and Body — from a pickup model weighted by fitted resonance, inductance, DCR, winding count, capacitance, Q and Gauss.', means: 'A larger blue treble side suggests a brighter, faster pickup; larger orange Body a thicker one.', get formula() { return 'Each score = f(t), where t is a weighted mean of log-scaled inputs (0…1); inputs that are missing are left out and the other weights rescaled.  Ranges: ' + Object.values(FP_INPUTS).map(r => `${r.label} ${r.min}–${r.max}`).join(', ') + '.'; } },
+  fp_brightness: { t: 'Brightness', calc: 'Weighted mainly by fitted resonance, then inductance, DCR, winding count and capacitance, with a small instrument and construction adjustment.', means: 'A higher resonance raises it; more windings, higher DCR, higher inductance and higher capacitance lower it.', get formula() { return fpFormulaText('brightness'); } },
+  fp_clarity: { t: 'Clarity', calc: 'The same pickup model as Brightness with emphasis on resonance placement, plus the loaded Q of the Bode curve.', means: 'Higher resonance, lower inductance and a higher Q raise clarity; peaks above 6 kHz keep clarity but may read as thin or harsh.', get formula() { return fpFormulaText('clarity'); } },
+  fp_attack: { t: 'Attack', calc: 'The pickup model with extra weight on low inductance and high resonance, plus magnet strength (Gauss) and capacitance.', means: 'Low inductance, a higher resonance and a stronger magnet raise attack (faster transient); heavy windings, high inductance and high capacitance lower it.', get formula() { return fpFormulaText('attack'); } },
+  fp_body: { t: 'Body', calc: 'The inverse side of the pickup model, plus loaded Q and magnet strength (Gauss).', means: 'More windings, higher inductance, higher DCR, a lower resonance, a lower Q and a stronger magnet raise it.', get formula() { return fpFormulaText('body'); } },
   p_dcr: { t: 'DCR', calc: 'DC resistance of the coil entered in the Pickup properties, in kΩ, measured with an ohmmeter.', means: 'Mostly reflects wire gauge and turn count; higher DCR usually means more output and a darker tone.', caveat: 'Temperature dependent (~0.4%/°C) and not a direct tone measure; compare with inductance.' },
   p_ind: { t: 'Inductance', calc: 'Coil inductance entered in the Pickup properties, in henry, measured with an LCR meter.', means: 'Together with capacitance it sets the resonance: higher inductance gives a lower resonance and a thicker sound.', caveat: 'The LCR test frequency and the presence of the magnet change the reading.' }
 };
-const MEASUREMENT_KEYS = [...METRIC_KEYS, 'bode_fit', 'bode_unc', 'bode_peak', 'bode_points', 'ph_result', 'ph_votes', 'ph_level'];
+const MEASUREMENT_KEYS = [...METRIC_KEYS, 'bode_fit', 'bode_q', 'bode_peak', 'bode_points', 'ph_result', 'ph_votes', 'ph_level'];
 
 /* ---------- Application state ---------- */
 const state = {
@@ -1827,6 +1830,24 @@ function computeBodeFit(rows) {
     method: 'quadratic log-frequency fit', fallback: false, peakRef: 'base', refinementPoints: rows.filter(r => r.refinement).length
   };
 }
+/** Loaded Q from the Bode curve: f₀ / (f₂ − f₁) at −3 dB below the peak; one-sided estimate when only one crossing is inside the sweep. */
+function bodeQ(p) {
+  const fit = p.bodeFit;
+  if (fit && isNum(+fit.qLoaded)) return { q: +fit.qLoaded, f1: null, f2: null, method: 'Tonefinder' };
+  const rows = (p.bode || []).filter(r => isNum(r.normalizedDb) && r.valid !== false);
+  if (!fit || rows.length < 5) return null;
+  let pi = 0; for (let i = 1; i < rows.length; i++) if (rows[i].normalizedDb > rows[pi].normalizedDb) pi = i;
+  const f0 = isNum(fit.frequencyHz) ? fit.frequencyHz : rows[pi].frequency, lvl = rows[pi].normalizedDb - 3;
+  const cross = (a, b) => { const t = (lvl - a.normalizedDb) / (b.normalizedDb - a.normalizedDb); return Math.exp(Math.log(a.frequency) + t * (Math.log(b.frequency) - Math.log(a.frequency))); };
+  let f1 = null, f2 = null;
+  for (let i = pi; i > 0; i--) if (rows[i - 1].normalizedDb <= lvl) { f1 = cross(rows[i - 1], rows[i]); break; }
+  for (let i = pi; i < rows.length - 1; i++) if (rows[i + 1].normalizedDb <= lvl) { f2 = cross(rows[i], rows[i + 1]); break; }
+  let q = null, method = '';
+  if (f1 && f2) { q = f0 / (f2 - f1); method = 'full bandwidth'; }
+  else if (f1 && f0 > f1) { q = f0 / (2 * (f0 - f1)); method = 'left side only'; }
+  else if (f2 && f2 > f0) { q = f0 / (2 * (f2 - f0)); method = 'right side only'; }
+  return isNum(q) && q > 0 ? { q, f1, f2, method } : null;
+}
 function smoothingSigmaOct(s) { const u = clamp(s, 0, 100) / 100; return u <= 0 ? 0 : 0.012 + 0.62 * Math.pow(u, 3.2); }
 function smoothBode(rows, s) {
   const sig = smoothingSigmaOct(s); if (!rows.length) return [];
@@ -2436,29 +2457,48 @@ function renderSpider(g, w, h, pal, hover, scale, fp) {
    Tone footprint model
    ===================================================================== */
 function lmap(v, a, b) { return clamp(Math.log(v / a) / Math.log(b / a), 0, 1); }
+/** Footprint inputs: each is placed on a log scale between min and max → 0…1. */
+const FP_INPUTS = {
+  F: { min: 1800, max: 7000, label: 'resonance' }, L: { min: 1.6, max: 9, label: 'inductance' }, R: { min: 4.5, max: 17, label: 'DCR' },
+  N: { min: 4500, max: 12000, label: 'winds' }, C: { min: 60, max: 250, label: 'capacitance' }, Q: { min: 0.7, max: 4, label: 'Q' }, G: { min: 200, max: 1400, label: 'Gauss' }
+};
+/** Per-score weights; a negative weight uses (1 − x), i.e. a higher input lowers t. */
+const FP_BASE = [['F', 0.46], ['L', -0.26], ['R', -0.17], ['N', -0.11]];
+const FP_WEIGHTS = {
+  brightness: [...FP_BASE, ['C', -0.12]],
+  clarity: [...FP_BASE, ['Q', 0.12]],
+  attack: [['F', 0.34], ['L', -0.40], ['R', -0.16], ['N', -0.10], ['G', 0.12], ['C', -0.10]],
+  body: [...FP_BASE, ['Q', 0.12], ['G', -0.12]] // Body = 1 − t: higher Q lowers it, higher Gauss raises it
+};
+const FP_SCORE = {
+  brightness: { f: t => (12 + 84 * t) * 0.94, txt: 'Brightness = (12 + 84·t) × 0.94' },
+  clarity: { f: t => (18 + 78 * Math.pow(t, 0.85)) * 0.94, txt: 'Clarity = (18 + 78·t^0.85) × 0.94' },
+  attack: { f: t => (10 + 86 * t) * 0.94, txt: 'Attack = (10 + 86·t) × 0.94' },
+  body: { f: t => (10 + 80 * (1 - t)) * 1.05, txt: 'Body = (10 + 80·(1 − t)) × 1.05' }
+};
+function fpFormulaText(k) {
+  const terms = FP_WEIGHTS[k].map(([v, w], i) => (i ? ' + ' : '') + Math.abs(w).toFixed(2) + '·' + (w < 0 ? '(1 − ' + FP_INPUTS[v].label + ')' : FP_INPUTS[v].label)).join('');
+  return `${FP_SCORE[k].txt}, capped 0–100.  t = [${terms}] ÷ (sum of weights of the inputs present) + type adjustment.  Each input is log-scaled 0…1: ` +
+    FP_WEIGHTS[k].map(([v]) => `${FP_INPUTS[v].label} ${FP_INPUTS[v].min}–${FP_INPUTS[v].max}`).join(', ') + '.  Type adjustment: bass −0.05 (−0.02 if also guitar), humbucker −0.06, single coil +0.03.';
+}
+function fpInputValues(p) {
+  const pk = p.pickup, fit = p.bodeFit, qi = p.bode && p.bode.length ? bodeQ(p) : null, pos = v => isNum(v) && v > 0 ? v : null;
+  return { F: fit && isNum(fit.frequencyHz) ? fit.frequencyHz : null, L: pos(parseNum(pk.inductance)), R: pos(parseNum(pk.dcr)), N: pos(parseNum(pk.winds)),
+    C: pos(parseNum(pk.capacitance)), Q: qi ? qi.q : null, G: pos(Math.abs(parseNum(pk.gauss))) };
+}
 function computeFootprint(p) {
-  const fr = p.bodeFit && isNum(p.bodeFit.frequencyHz) ? p.bodeFit.frequencyHz : null;
-  const L = parseNum(p.pickup.inductance), R = parseNum(p.pickup.dcr), N = parseNum(p.pickup.winds);
+  const x = fpInputValues(p), fr = x.F;
   const mix = W => {
-    const parts = [];
-    if (fr) parts.push([W[0], lmap(fr, 1800, 7000)]);
-    if (L > 0) parts.push([W[1], 1 - lmap(L, 1.6, 9)]);
-    if (R > 0) parts.push([W[2], 1 - lmap(R, 4.5, 17)]);
-    if (N > 0) parts.push([W[3], 1 - lmap(N, 4500, 12000)]);
-    if (!parts.length) return null;
-    const ws = parts.reduce((a, q) => a + q[0], 0); return parts.reduce((a, q) => a + q[0] * q[1], 0) / ws;
+    let ws = 0, s = 0;
+    for (const [v, w] of W) { if (x[v] == null) continue; const n = lmap(x[v], FP_INPUTS[v].min, FP_INPUTS[v].max); ws += Math.abs(w); s += Math.abs(w) * (w < 0 ? 1 - n : n); }
+    return ws ? s / ws : null;
   };
   let adj = 0; const pk = p.pickup;
   if (pk.bass && !pk.guitar) adj -= 0.05; else if (pk.bass) adj -= 0.02;
   if (pk.humbucker && !pk.singleCoil) adj -= 0.06; else if (pk.singleCoil && !pk.humbucker) adj += 0.03;
-  const t0 = mix([0.46, 0.26, 0.17, 0.11]), ta = mix([0.34, 0.40, 0.16, 0.10]);
   const out = { brightness: null, clarity: null, attack: null, body: null, character: null, band: null, resonance: fr };
-  if (t0 != null) {
-    const t = clamp(t0 + adj, 0, 1), tA = clamp(ta + adj, 0, 1);
-    out.brightness = clamp((12 + 84 * t) * 0.94, 0, 100);
-    out.clarity = clamp((18 + 78 * Math.pow(t, 0.85)) * 0.94, 0, 100);
-    out.attack = clamp((10 + 86 * tA) * 0.94, 0, 100);
-    out.body = clamp((10 + 80 * (1 - t)) * 1.05, 0, 100);
+  if (fr || x.L || x.R || x.N) { // needs at least one of the core inputs
+    for (const k of FP_KEYS) { const t = mix(FP_WEIGHTS[k]); if (t != null) out[k] = clamp(FP_SCORE[k].f(clamp(t + adj, 0, 1)), 0, 100); }
   }
   const fast = ['brightness', 'clarity', 'attack'].map(k => out[k]).filter(isNum), round = ['body'].map(k => out[k]).filter(isNum);
   if (fast.length && round.length) {
@@ -2507,7 +2547,8 @@ function measurementValues(p) {
   const v = {};
   for (const k of METRIC_KEYS) v[k] = { v: p.noise ? SPEC_FMT[k](m[k]) : '—' };
   v.bode_fit = { v: fit ? fmtHz(fit.frequencyHz) : '—', s: fit ? (fit.fallback ? 'strongest-bin fallback' : `${fit.pointsUsed}-point log-frequency fit`) : '' };
-  v.bode_unc = { v: fit && isNum(fit.uncertaintyHz) ? '± ' + fmtHz(fit.uncertaintyHz, fit.uncertaintyHz >= 1000 ? 2 : 0) : '—' };
+  const qi = p.bode && p.bode.length ? bodeQ(p) : null;
+  v.bode_q = { v: qi ? minus(qi.q.toFixed(2)) : '—', s: !qi ? '' : isNum(qi.f1) || isNum(qi.f2) ? `−3 dB ${fmtHz(qi.f1)} – ${fmtHz(qi.f2)} · ${qi.method}` : 'from Tonefinder import' };
   v.bode_peak = { v: fit && isNum(fit.peakNormalizedDb) ? (fit.peakNormalizedDb >= 0 ? '+' : '') + minus(fit.peakNormalizedDb.toFixed(1)) + ' dB' : '—' };
   v.bode_points = { v: b ? `${b.direct} / ${b.total}` : '—', s: !b ? '' : b.stepped ? `${b.rejected} rejected readings · ${b.despiked} despiked` : `${b.refinement} refinement · ${b.interpolated} interpolated` };
   v.ph_result = { v: p.polarity.length ? ph.label : '—' };
@@ -2521,7 +2562,7 @@ function renderCards(id, keys, vals, big) {
 }
 function renderMetrics() {
   const v = measurementValues(state.project);
-  renderCards('mBode', ['bode_fit', 'bode_unc', 'bode_peak', 'bode_points'], v, ['bode_fit']);
+  renderCards('mBode', ['bode_fit', 'bode_q', 'bode_peak', 'bode_points'], v, ['bode_fit']);
   renderCards('mPhase', ['ph_result', 'ph_votes', 'ph_level'], v, ['ph_result']);
   renderCards('mSpectrum', METRIC_KEYS, v);
 }
@@ -2534,7 +2575,7 @@ function summaryValues(p) {
   const dcr = parseNum(p.pickup.dcr), ind = parseNum(p.pickup.inductance), cap = parseNum(p.pickup.capacitance);
   return {
     res: fit ? fmtHz(fit.frequencyHz) : '—',
-    resSub: fit ? `± ${fmtHz(fit.uncertaintyHz, fit.uncertaintyHz >= 1000 ? 2 : 0)}${fit.fallback ? ' · fallback' : ''}` : 'Run Bode response',
+    resSub: fit ? (() => { const qi = bodeQ(p); return `Q ${qi ? minus(qi.q.toFixed(2)) : '—'}${fit.fallback ? ' · fallback' : ''}`; })() : 'Run Bode response',
     phase: p.polarity.length ? ph.label : '—',
     phaseSub: p.polarity.length ? `${ph.agree}/5 votes · ${fmtDb(ph.levelDb, 'dBFS')}` : 'Run Phase',
     dcr: isNum(dcr) ? minus(String(p.pickup.dcr).replace(',', '.')) + ' kΩ' : '—',
@@ -2707,7 +2748,7 @@ let tipOwner = null;
 function showTip(btn) {
   const k = btn.dataset.tip, t = TIPS[k]; if (!t) return;
   const tip = $('#tip');
-  tip.innerHTML = `<b>${esc(t.t)}</b><p><span class="lab">What is calculated</span><br>${esc(t.calc)}</p><p><span class="lab">What it indicates</span><br>${esc(t.means)}</p><p><span class="lab">Main caveat</span><br>${esc(t.caveat)}</p>`;
+  tip.innerHTML = `<b>${esc(t.t)}</b><p><span class="lab">What is calculated</span><br>${esc(t.calc)}</p><p><span class="lab">What it indicates</span><br>${esc(t.means)}</p><p><span class="lab">${t.formula ? 'Formula' : 'Main caveat'}</span><br>${esc(t.formula || t.caveat)}</p>`;
   tip.classList.add('show'); tip.setAttribute('aria-hidden', 'false');
   if (!tip.id) tip.id = 'tip';
   btn.setAttribute('aria-describedby', 'tip');
@@ -2745,7 +2786,7 @@ function updateControls() {
   $('#inTrim').disabled = busy || cal; $('#outLevel').disabled = busy || cal;
   $('#btnRecal').disabled = busy || cal;
   for (const id of ['bodePpd', 'bodeStart', 'bodeEnd', 'bodeSixDb', 'bodeCoil', 'coilR', 'coilL', 'nzPreset', 'nzLow', 'nzHigh', 'nzDur']) $('#' + id).disabled = busy;
-  for (const id of ['btnStore', 'btnPdf', 'btnLoadFile', 'btnSaveFile']) $('#' + id).disabled = pdf || busy;
+  for (const id of ['btnStore', 'btnPdf', 'btnLoadFile', 'btnSaveFile', 'btnImportTf']) $('#' + id).disabled = pdf || busy;
   $('#btnClearSlot').disabled = pdf || busy || !state.slots[state.activeSlot];
   $('#btnClearAll').disabled = pdf || busy || !state.slots.some(Boolean);
   if (busy) $('#btnTone').classList.remove('primary');
@@ -2801,6 +2842,79 @@ async function loadFromFile(file) {
   }
 }
 
+/* ---------- Tonefinder import ---------- */
+/** Parse a Tonefinder export: "# META" key,value lines, then "# DATA" rows of frequency, (ignored), measurement dB. */
+function parseTonefinder(text) {
+  const meta = {}, data = []; let sec = '';
+  for (const line of String(text).split(/\r?\n/)) {
+    const t = line.trim(); if (!t) continue;
+    if (t.startsWith('#')) { sec = t.slice(1).trim().toUpperCase(); continue; }
+    if (sec === 'META') { const i = t.indexOf(','); if (i > 0) meta[t.slice(0, i).trim()] = t.slice(i + 1).trim(); }
+    else if (sec === 'DATA') {
+      const c = t.split(','), f = parseFloat(c[0]), v = parseFloat(c[2]);
+      if (isNum(f) && f > 0 && isNum(v)) data.push([f, v]);
+    }
+  }
+  if (!Object.keys(meta).length && !data.length) throw new Error('no # META or # DATA section found');
+  return { meta, data };
+}
+function tonefinderToProject({ meta, data }, cur) {
+  const m = k => (meta[k] || '').trim(), n = k => parseNum(meta[k]);
+  const round = (v, d) => String(+v.toFixed(d));
+  const name = m('fileName1') || 'Tonefinder import';
+  const raw = newProject(name);
+  raw.branding = deepClone(cur.branding);
+  raw.settings = deepClone(cur.settings);
+  raw.notes = m('comments');
+  raw.customer.pickupId = name;
+  const date = toEUDate(m('date'));
+  if (date) raw.created = raw.updated = date;
+  const pk = raw.pickup, tw = raw.tonewinder;
+  if (isNum(n('RfinalMetadata'))) pk.dcr = round(n('RfinalMetadata') / 1000, 3);
+  if (isNum(n('InductancefromScan'))) pk.inductance = round(n('InductancefromScan'), 3);
+  if (isNum(n('ParasiticCapacitanceFromScan_pF'))) pk.capacitance = round(n('ParasiticCapacitanceFromScan_pF'), 1);
+  const pol = m('polarity').toLowerCase();
+  if (pol) pk.polarity = pol.startsWith('n') ? 'North' : pol.startsWith('s') ? 'South' : pk.polarity;
+  if (isNum(n('loadGS'))) pk.gauss = String(Math.round(Math.abs(n('loadGS'))));
+  if (isNum(n('turns'))) pk.winds = tw.turns = String(Math.round(n('turns')));
+  const awg = m('wireAWG').match(/(\d+)\s*AWG|AWG\s*(\d+)/i);
+  if (awg) { const g = awg[1] || awg[2]; pk.gauge = oneOf('AWG' + g, OPTIONS.gauge, 'Other'); tw.wireGauge = g; }
+  const ins = m('insulation');
+  if (ins) pk.wireType = OPTIONS.wireType.find(o => o.toLowerCase() === ins.toLowerCase()) || 'Other';
+  if (m('wireTension')) tw.atcTension = m('wireTension');
+  if (m('fillingFactor')) tw.fillMax = m('fillingFactor');
+  // Bode: keep only points inside the UI sweep range
+  const { bodeStart: lo, bodeEnd: hi } = cur.settings;
+  raw.bode = data.filter(([f]) => f >= lo && f <= hi).map(([f, v]) => ({ frequency: f, magnitudeDb: v, measuredDb: v, filteredDb: v, valid: true }));
+  if (raw.bode.length) {
+    raw.measured = { bode: date || todayEU() };
+    const fit = computeBodeFit(raw.bode), base = bodeBaseDb(raw.bode, 'filteredDb');
+    const rf = n('LoadedResonantFreq'), rp = n('LoadedResonantPeak_dB');
+    if (fit && isNum(rf) && rf >= lo && rf <= hi) {
+      fit.frequencyHz = rf;
+      if (isNum(rp)) fit.peakNormalizedDb = rp - base;
+      fit.method = 'Tonefinder loaded resonance'; fit.fallback = false;
+    }
+    if (fit && isNum(n('Q_natural_loaded')) && n('Q_natural_loaded') > 0) fit.qLoaded = n('Q_natural_loaded');
+    raw.bodeFit = fit;
+  }
+  return normalizeProject(raw);
+}
+async function importTonefinder(file) {
+  try {
+    const parsed = parseTonefinder(await file.text());
+    const p = tonefinderToProject(parsed, state.project);
+    const i = state.activeSlot;
+    if (state.slots[i] && !confirm(`Replace "${state.slots[i].name}" with "${p.name}"?`)) return;
+    state.slots[i] = deepClone(p); state.visible[i] = true;
+    loadIntoWorkspace(p, true); renderSlots(); saveLocalNow();
+    const s = p.settings;
+    toast(p.bode.length ? `Imported "${p.name}" · ${p.bode.length} Bode points (${fmtHz(s.bodeStart)}–${fmtHz(s.bodeEnd)}).` : `Imported "${p.name}" · no Bode points inside ${fmtHz(s.bodeStart)}–${fmtHz(s.bodeEnd)}.`, p.bode.length ? undefined : 'err', 6000);
+  } catch (e) {
+    console.warn(e); toast('Invalid Tonefinder file: ' + (e && e.message || 'could not be read'), 'err', 6000);
+  }
+}
+
 /* ---------- CSV ---------- */
 function csvCell(v) { if (v == null) return ''; if (typeof v === 'number') return Number.isFinite(v) ? String(+v.toPrecision(10)) : ''; const s = String(v); return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function buildCSV(p) {
@@ -2811,7 +2925,7 @@ function buildCSV(p) {
   row('project', 'Project Name', p.name); row('project', 'Project ID', p.id); row('project', 'Created', p.created); row('project', 'Updated', p.updated); row('project', 'Project Notes', p.notes);
   for (const [k, l] of [['name', 'Name'], ['address', 'Address'], ['phone', 'Phone'], ['email', 'eMail'], ['notes', 'Notes'], ['windDate', 'Wind Date']]) row('customer', l, p.customer[k]);
   row('pickup', 'Pickup ID', p.customer.pickupId);
-  const PK = [['guitarType', 'Guitar Type'], ['guitar', 'Guitar'], ['bass', 'Bass'], ['singleCoil', 'Single Coil'], ['humbucker', 'Humbucker'], ['clockwise', 'Clockwise'], ['counterclockwise', 'Counterclockwise'], ['wireType', 'Wire Type'], ['gauge', 'Gauge'], ['winds', '# Winds'], ['poleInsulator', 'Pole Insulator'], ['protection', 'Protection'], ['magnetType', 'Magnet Type'], ['leads', 'Leads'], ['startWire', 'Start Wire (Ground)'], ['endWire', 'End Wire (Hot)'], ['polarity', 'Polarity'], ['phase', 'Phase'], ['dcr', 'DCR (kOhm)'], ['inductance', 'Inductance (H)'], ['capacitance', 'Capacitance (pF)']];
+  const PK = [['guitarType', 'Guitar Type'], ['guitar', 'Guitar'], ['bass', 'Bass'], ['singleCoil', 'Single Coil'], ['humbucker', 'Humbucker'], ['clockwise', 'Clockwise'], ['counterclockwise', 'Counterclockwise'], ['wireType', 'Wire Type'], ['gauge', 'Gauge'], ['winds', '# Winds'], ['poleInsulator', 'Pole Insulator'], ['protection', 'Protection'], ['magnetType', 'Magnet Type'], ['leads', 'Leads'], ['startWire', 'Start Wire (Ground)'], ['endWire', 'End Wire (Hot)'], ['polarity', 'Polarity'], ['phase', 'Phase'], ['dcr', 'DCR (kOhm)'], ['inductance', 'Inductance (H)'], ['capacitance', 'Capacitance (pF)'], ['gauss', 'Gauss (G)']];
   for (const [k, l] of PK) row('pickup', l, typeof p.pickup[k] === 'boolean' ? (p.pickup[k] ? 'yes' : 'no') : p.pickup[k]);
   for (const [k, l] of TW_FIELDS) row('tonewinder', l, p.tonewinder[k]);
   const s = p.settings;
@@ -3014,7 +3128,7 @@ function pickupGroups(p) {
     wire: [['Wire Type', k.wireType], ['Gauge', k.gauge], ['# Winds', k.winds]],
     hardware: [['Pole Insulator', k.poleInsulator], ['Protection', k.protection], ['Magnet Type', k.magnetType]],
     wires: [['Leads', k.leads], ['Start Wire (Ground)', k.startWire], ['End Wire (Hot)', k.endWire]],
-    props: [['Polarity', k.polarity], ['Phase', k.phase], ['DCR', k.dcr ? k.dcr + ' kΩ' : ''], ['Inductance', k.inductance ? k.inductance + ' H' : ''], ['Capacitance', k.capacitance ? k.capacitance + ' pF' : '']]
+    props: [['Polarity', k.polarity], ['Phase', k.phase], ['DCR', k.dcr ? k.dcr + ' kΩ' : ''], ['Inductance', k.inductance ? k.inductance + ' H' : ''], ['Capacitance', k.capacitance ? k.capacitance + ' pF' : ''], ['Gauss', k.gauss ? k.gauss + ' G' : '']]
   };
 }
 async function buildPdf(snap) {
@@ -3049,7 +3163,7 @@ async function buildPdf(snap) {
   P.newPage('Bode response');
   P.graph('Bode magnitude (0 dB at start, smoothing ' + st.bodeSmoothing + '%)', 300 * s, (g, w, h, pal, hv, sc) => renderBode(g, w, h, pal, null, sc, p));
   const mv = measurementValues(p);
-  P.kv([['Fitted resonance', mv.bode_fit.v], ['Fit uncertainty', mv.bode_unc.v], ['Peak above ' + (p.bode && p.bode.length ? fmtHz(p.bode[0].frequency) : 'start'), mv.bode_peak.v]]);
+  P.kv([['Fitted resonance', mv.bode_fit.v], ['Q factor', mv.bode_q.v], ['Peak above ' + (p.bode && p.bode.length ? fmtHz(p.bode[0].frequency) : 'start'), mv.bode_peak.v]]);
   P.kv([['Measured points', mv.bode_points.v + (mv.bode_points.s ? ' (' + mv.bode_points.s + ')' : '')]], 1);
   if (p.bodeFit) P.kv([['Fit method', p.bodeFit.method + (p.bodeFit.fallbackReason ? ' — ' + p.bodeFit.fallbackReason : '')], ['Points used', p.bodeFit.pointsUsed], ['Fit residual', isNum(p.bodeFit.residualDb) ? p.bodeFit.residualDb.toFixed(2) + ' dB' : '—']]);
   P.gap(10); P.heading('Relative phase');
@@ -3185,6 +3299,8 @@ function wireEvents() {
   $('#btnPdf').addEventListener('click', createPdf);
   $('#btnLoadFile').addEventListener('click', () => $('#fileInput').click());
   $('#fileInput').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) loadFromFile(f); e.target.value = ''; });
+  $('#btnImportTf').addEventListener('click', () => $('#tfInput').click());
+  $('#tfInput').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) importTonefinder(f); e.target.value = ''; });
   $('#btnSaveFile').addEventListener('click', saveSlotToFile);
   $('#btnClearSlot').addEventListener('click', clearSlot);
   $('#btnClearAll').addEventListener('click', clearAllSlots);

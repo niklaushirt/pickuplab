@@ -539,6 +539,12 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:26px 0 8px}
           <div class="field"><label for="themeBtn">Theme</label><button class="btn" type="button" id="themeBtn" data-theme-cycle aria-label="Theme: Dark purple. Switch to next theme">Dark purple</button></div>
         </div>
       </div>
+      <div class="group"><h4>Sections</h4>
+        <p class="tab-desc">Show or hide the Tonewinder section in Project and its PDF page. Tonewinder values are always saved and exported to CSV. Stored in this browser.</p>
+        <div class="setup set-grid">
+          <div class="field"><span>Tonewinder</span><label class="check"><input type="checkbox" id="setShowTw">Show Tonewinder section</label></div>
+        </div>
+      </div>
       <div class="group fp-only" id="driveSection" hidden><h4>Drive compensation</h4>
         <div class="setup set-grid">
           <div class="field"><span>Compensation</span><label class="check"><input type="checkbox" id="bodeSixDb" checked>6 dB/oct reduction</label><label class="check"><input type="checkbox" id="bodeCoil" checked>Coil driver load</label></div>
@@ -643,7 +649,7 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:26px 0 8px}
       </div>
     </div>
   </div>
-  <div class="subsec tonewinder fp-only" id="twSection" hidden>
+  <div class="subsec tonewinder" id="twSection" hidden>
     <h3>Tonewinder</h3>
     <div class="fgrid" style="grid-template-columns:minmax(0,320px)"><div class="field"><label for="twProfile">Tonewinder Profile</label><input type="text" id="twProfile" data-bind="tonewinder.profile" autocomplete="off"></div></div>
     <div class="groups" style="margin-top:12px">
@@ -933,6 +939,7 @@ const MEASUREMENT_KEYS = [...METRIC_KEYS, 'bode_fit', 'bode_q', 'bode_peak', 'bo
 const state = {
   project: newProject(),
   theme: 'dark-purple',
+  showTonewinder: false,
   activeTab: 'summary',
   dirty: false,
   test: null,           // {kind, cancelled}
@@ -953,7 +960,7 @@ function buildLocalPayload() {
   return {
     schema: 1, app: 'ih-custom-winds', version: APP_VERSION, savedAt: new Date().toISOString(),
     project: state.project,
-    ui: { theme: state.theme, activeTab: state.activeTab, inputDeviceId: state.prefs.inputDeviceId, inputChannel: state.prefs.inputChannel, outputDeviceId: state.prefs.outputDeviceId, outputChannel: state.prefs.outputChannel },
+    ui: { theme: state.theme, showTonewinder: state.showTonewinder, activeTab: state.activeTab, inputDeviceId: state.prefs.inputDeviceId, inputChannel: state.prefs.inputChannel, outputDeviceId: state.prefs.outputDeviceId, outputChannel: state.prefs.outputChannel },
     comparison: { slots: state.slots, active: state.activeSlot, visible: state.visible },
     dirty: state.dirty
   };
@@ -2721,6 +2728,11 @@ function applyTheme(v, persist = true) {
   redrawPlots(); renderSlots(); if (FOOTPRINT) renderSummary();
   if (persist) saveLocalSoon();
 }
+/** Tonewinder section visibility: a browser preference set in Settings (independent of ?footprint=true). */
+function applyTonewinderVisibility() {
+  $('#twSection').hidden = !state.showTonewinder;
+  $('#setShowTw').checked = state.showTonewinder;
+}
 function cycleTheme() { const i = THEMES.findIndex(t => t.value === state.theme); applyTheme(THEMES[(i + 1) % THEMES.length].value); }
 function heroHtml(lab) {
   const w = lab.trim().split(/\s+/);
@@ -3175,7 +3187,7 @@ async function buildPdf(snap) {
   P.graph('Measured frequency spectrum', 190 * s, (g, w, h, pal, hv, sc) => renderSpectrum(g, w, h, pal, null, sc * 0.85, p));
   P.graph('Spectral waterfall' + (p.noise ? ` (${fmtHz(p.noise.low)} – ${fmtHz(p.noise.high)}, ${p.noise.duration} s)` : ''), 190 * s, (g, w, h, pal, hv, sc) => renderWaterfall(g, w, h, pal, null, sc * 0.85, p));
   P.kv(METRIC_KEYS.map(key => [TIPS[key].t, mv[key].v]), 4);
-  if (FOOTPRINT) {
+  if (state.showTonewinder) {
     P.newPage('Tonewinder');
     const tw = p.tonewinder;
     P.kv([['Tonewinder Profile', tw.profile]], 1);
@@ -3243,6 +3255,7 @@ function wireEvents() {
   $('#btnAllowAudio').addEventListener('click', () => connectAudio()); // the only place that requests input permission
   $('#btnExplore').addEventListener('click', () => { hideSplash(); setStatus('Audio offline · press to connect', ''); });
   for (const b of $$('[data-theme-cycle]')) b.addEventListener('click', cycleTheme);
+  $('#setShowTw').addEventListener('change', e => { state.showTonewinder = e.target.checked; applyTonewinderVisibility(); saveLocalNow(); });
   // tabs
   const tabs = $$('.tab');
   tabs.forEach((t, i) => {
@@ -3336,6 +3349,7 @@ function init() {
     state.dirty = stored.dirty;
     const ui = stored.ui || {};
     state.theme = THEMES.some(t => t.value === ui.theme) ? ui.theme : 'dark-purple';
+    state.showTonewinder = ui.showTonewinder === true;
     state.activeTab = TAB_ORDER.includes(ui.activeTab) ? ui.activeTab : 'summary';
     state.prefs.inputDeviceId = typeof ui.inputDeviceId === 'string' ? ui.inputDeviceId : '';
     state.prefs.inputChannel = Math.max(0, +ui.inputChannel || 0);
@@ -3346,7 +3360,7 @@ function init() {
       if (stored.comparison.visible) { state.visible = stored.comparison.visible; while (state.visible.length < 6) state.visible.push(true); }
     }
   }
-  applyTheme(state.theme, false);
+  applyTheme(state.theme, false); applyTonewinderVisibility();
   writeForm(); applyBranding();
   registerPlot('cvBode', (g, w, h, pal, hv, sc) => renderBode(g, w, h, pal, hv, sc, state.project));
   registerPlot('cvPhase', (g, w, h, pal, hv, sc) => renderPhase(g, w, h, pal, hv, sc, state.project));

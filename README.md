@@ -1,6 +1,6 @@
 # ИH Custom Winds V3.0
 
-A single-file browser lab for **comparative** guitar and bass pickup measurement through an audio interface and a repeatable magnetic driver (exciter) fixture. It measures a Bode magnitude response, relative phase, and a white-noise spectrum with 16 metrics. It also keeps a full winding record and compares up to six stored pickups side by side.
+A single-file browser lab for **comparative** guitar and bass pickup measurement through an audio interface and a repeatable magnetic driver (exciter) fixture. It measures a Bode magnitude response, relative phase, and a white-noise spectrum with 16 metrics. It also keeps a full winding record, imports Tonefinder measurement files, and compares up to six stored pickups side by side.
 
 Everything runs locally in `index.html`: no framework, no network requests, no uploads, no analytics.
 
@@ -121,9 +121,10 @@ The Bode engine is a phase-continuous stepped sine between the **Start frequency
   - Accepted readings are averaged (up to 3). Averaging stops early once the averaged value lies within 0.015 dB of the trend below 300 Hz, or within 0.033 dB above.
 - **Spike filter:** two steps behind the newest point, a point whose curvature is at least 0.8 of its local span is replaced by the mean of its neighbours. Beyond the first two points this also needs a matching wider (±2-point) curvature test, and the check then repeats on the previous point. Despiked points show amber in the graph.
 - **Run time:** at 100 points per decade a run typically takes about 40–60 s. Steep parts of the curve, such as around a sharp resonance or at coarse grid spacing, trigger more repeated readings. The curve is published only after the whole run succeeds.
-- The **fit** is a quadratic in log-frequency through the strongest local 7 (or 5) points. It reports the fitted resonance and a ± uncertainty that combines half the closest bin spacing with leave-one-out variation. When no concave in-range fit exists, the strongest-bin fallback is stored explicitly.
+- The **fit** is a quadratic in log-frequency through the strongest local 7 (or 5) points and reports the fitted resonance. When no concave in-range fit exists, the strongest-bin fallback is stored explicitly.
+- **Q factor:** loaded Q = f₀ / (f₂ − f₁), where f₁ and f₂ are the frequencies at which the curve falls 3 dB below its peak (interpolated in log-frequency). If only one side crosses −3 dB inside the sweep, Q = f₀ / (2·|f₀ − f₁,₂|) and the card says *left side only* or *right side only*. Tonefinder imports use the exported `Q_natural_loaded`.
 - **Display:** the curve is referenced to its level at the start frequency (the lowest grid point), so the y axis reads 0 dB there and lower levels are negative. The plot is maximised: the lowest value sits on the bottom edge and only a small headroom is left above the peak. The x axis spans the measured range, rounded to e.g. 500–7000 Hz. The smoothed curve is a thick accent-colour line drawn over small, muted measured points; the fitted resonance is a dashed accent-colour line. **Curve smoothing** (0–100%, default 45%) is a display-only Gaussian in log-frequency with a strongly progressive mapping. It never changes the fit, the cards or the raw CSV values.
-- Cards: Fitted resonance, Fit uncertainty, Peak above <start> (fitted peak minus the level at the first grid frequency, e.g. *Peak above 504 Hz*), Measured points (with rejected readings and despiked points).
+- Cards: Fitted resonance, Q factor (with the −3 dB frequencies and method), Peak above <start> (fitted peak minus the level at the first grid frequency, e.g. *Peak above 504 Hz*), Measured points (with rejected readings and despiked points).
 
 ### Phase
 
@@ -167,8 +168,8 @@ The 16 metrics:
   - Wire: Wire Type, Gauge, # Winds
   - Hardware: Pole Insulator, Protection, Magnet Type
   - Wires: Leads, Start Wire (Ground), End Wire (Hot)
-  - Properties: Polarity, Phase, DCR, Inductance, Capacitance
-- **Tonewinder** (only with `?footprint=true`).
+  - Properties: Polarity, Phase, DCR, Inductance, Capacitance, Gauss (magnetic field in G)
+- **Tonewinder**, shown when **Settings → Sections → Show Tonewinder section** is ticked (off by default; stored in this browser).
 
 Every value is tracked for unsaved changes and saved automatically.
 
@@ -180,7 +181,31 @@ Every value is tracked for unsaved changes and saved automatically.
 - **Create PDF** freezes the active slot as an immutable snapshot and blocks edits until the file is ready.
 - **Load from file** imports a project into the active slot and loads it.
 - **Save to file** downloads the active slot.
+- **Import Tonefinder** loads a Tonefinder measurement file (`.txt`) into the active slot as a new project (see below).
 - **Clear slot** and **Clear All** both ask for confirmation, then start a clean `Demo` project with today's Wind Date and default Pickup and Tonewinder values.
+
+**Tonefinder import:** a Tonefinder file has a `# META` block of `key,value` lines and a `# DATA` block of `frequency, dB_unloaded, dB_loaded` rows. The import creates a new project that keeps the current sweep, routing and branding settings, asks before replacing a stored slot, and maps:
+
+| Tonefinder | Pickup Lab |
+|---|---|
+| `fileName1` | Project Name and Pickup ID |
+| `date` | Created/Updated date and Bode measured date |
+| `comments` | Project Notes |
+| `RfinalMetadata` (Ω) | DCR (kΩ) |
+| `ParasiticCapacitanceFromScan_pF` | Capacitance (pF) |
+| `InductancefromScan` | Inductance (H) |
+| `loadGS` | Gauss (G) |
+| `polarity` | Polarity (North/South) |
+| `turns` | # Winds and Tonewinder Turns |
+| `wireAWG` (e.g. `42 AWG / od=63.5`) | Gauge `AWG42` and Tonewinder Wire Gauge `42` |
+| `insulation` | Wire Type (unknown names become Other) |
+| `wireTension` | Tonewinder ATC Wire tension |
+| `fillingFactor` | Tonewinder Max Filling factor |
+| `LoadedResonantFreq` | Fitted resonance |
+| `LoadedResonantPeak_dB` | Peak above <start> (minus the level of the first kept point) |
+| `Q_natural_loaded` | Q factor |
+
+Empty fields keep their defaults. The Bode curve uses the first column as frequency and the third (loaded) column as level; the second column and `nan` rows are ignored, and only points between the current Start and End frequency are kept. When `LoadedResonantFreq` is missing or outside the range, the resonance is fitted from the curve as for a normal sweep.
 
 **Project file:** pretty-printed version-2 JSON named `<safe-name>.pickup-lab`. Version-1 projects and legacy `.custom-winds` and `.pickup-health` files load as well. Missing Spectrum data becomes empty, missing customer and pickup records get defaults, legacy impulse results and settings are dropped, and ISO dates are converted to `DD.MM.YYYY`.
 
@@ -201,7 +226,7 @@ Every value is tracked for unsaved changes and saved automatically.
 2. Overview
 3. Bode response with Relative phase (data only)
 4. Spectrum Data (measured spectrum, waterfall and the 16 metrics)
-5. With `?footprint=true`, a final Tonewinder page
+5. When the Tonewinder section is shown, a final Tonewinder page
 
 The file is named `<safe-name>-complete-record.pdf`.
 
@@ -217,7 +242,19 @@ This mode is hidden by default. When enabled, Summary, PNG and the PDF Overview 
 
 It also shows the Bode **Drive compensation** controls in the Settings tab: 6 dB/oct reduction, Coil driver load, Coil driver DCR (Ω) and Coil driver inductance (mH). See §Bode response for what they do and their defaults.
 
-Brightness, Clarity, Attack and Body come from a pickup model. Fitted resonance has the highest weight, then inductance, DCR and winding count, with a small instrument and construction adjustment. Every score is a **comparative normalized descriptor, not a calibrated physical unit**. The Tonewinder subsection and its PDF page also appear only in this mode, but Tonewinder values are always saved and exported to CSV.
+Brightness, Clarity, Attack and Body come from a pickup model. Each input is placed on a log scale between a minimum and maximum (0…1); a score's value *t* is the weighted mean of its inputs, where a negative weight uses (1 − x) so a higher input lowers *t*. Missing inputs are left out and the other weights rescaled, so a pickup without Capacitance, Q or Gauss scores exactly as the original four-input model.
+
+| Input | Range | Brightness | Clarity | Attack | Body (= 1 − t) |
+|---|---|---|---|---|---|
+| Fitted resonance (Hz) | 1,800–7,000 | +0.46 | +0.46 | +0.34 | +0.46 |
+| Inductance (H) | 1.6–9 | −0.26 | −0.26 | −0.40 | −0.26 |
+| DCR (kΩ) | 4.5–17 | −0.17 | −0.17 | −0.16 | −0.17 |
+| # Winds | 4,500–12,000 | −0.11 | −0.11 | −0.10 | −0.11 |
+| Capacitance (pF) | 60–250 | −0.12 | | −0.10 | |
+| Q factor | 0.7–4 | | +0.12 | | +0.12 |
+| Gauss (G) | 200–1,400 | | | +0.12 | −0.12 |
+
+A type adjustment is added to *t*: bass −0.05 (−0.02 if also guitar), humbucker −0.06, single coil +0.03. The scores are Brightness = (12 + 84·t) × 0.94, Clarity = (18 + 78·t^0.85) × 0.94, Attack = (10 + 86·t) × 0.94 and Body = (10 + 80·(1 − t)) × 1.05, each capped at 0–100. Because Body uses 1 − t, a higher Q lowers Body and a higher Gauss raises it. Character = 1.2162 × (mean of Brightness, Clarity, Attack − Body) + 23.38, in bands of 20. The tooltips of Character, Tone Footprint and the four scores show this formula (with the live weights and ranges) in place of the caveat. Every score is a **comparative normalized descriptor, not a calibrated physical unit**. The Tonewinder subsection and its PDF page are not tied to this mode: they follow the **Show Tonewinder section** setting. Tonewinder values are always saved and exported to CSV.
 
 ## 10. Themes and accessibility
 
